@@ -47,7 +47,7 @@ func (c *Client) Fetch(ctx context.Context, sub config.Subscription) (model.Fetc
 	var result model.FetchResult
 	seen := map[string]model.Notice{}
 	for number := 1; number <= pages; number++ {
-		body, err := c.Browser.Render(ctx, fmt.Sprintf("%s?page=%d", listURL, number))
+		body, err := c.Browser.Render(ctx, fmt.Sprintf("%s?page=%d&size=%d", listURL, number, cataloguePageSize))
 		if err != nil {
 			return model.FetchResult{}, fmt.Errorf("Aliyun page %d: %w", number, err)
 		}

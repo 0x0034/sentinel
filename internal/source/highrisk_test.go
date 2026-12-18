@@ -27,7 +27,7 @@ func TestHighRiskSharedBoundaryDeduplicatesOnlyIdenticalRecords(t *testing.T) {
 			body = strings.Replace(body, "<span>PoC</span>", "<span>EXP</span>", 1)
 		}
 		client := &Client{Browser: rendererFunc(func(ctx context.Context, url string) ([]byte, error) {
-			if strings.HasSuffix(url, "?page=2") {
+			if strings.HasSuffix(url, "?page=2&size=30") {
 				return []byte(body), nil
 			}
 			return []byte(first), nil

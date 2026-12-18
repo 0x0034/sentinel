@@ -19,6 +19,8 @@ type AliyunPage struct {
 	TotalPages int
 }
 
+const aliyunOrigin = "https://avd.aliyun.com"
+
 var pagination = regexp.MustCompile(`第\s*(\d+)\s*页\s*/\s*(\d+)\s*页\s*[•·]?\s*总计\s*(\d+)\s*条记录`)
 var avdID = regexp.MustCompile(`^AVD-[A-Za-z0-9-]{1,100}$`)
 var cveID = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
@@ -39,6 +41,15 @@ func parseAliyunPage(body []byte, expectedPage int, highRisk bool) (AliyunPage, 
 	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return page, errors.New("invalid Aliyun HTML")
+	}
+	if lists := byClass(root, "list-page"); len(lists) != 0 {
+		if len(lists) != 1 {
+			return page, errors.New("ambiguous Aliyun catalogue")
+		}
+		return parseCatalogue(lists[0], expectedPage, highRisk)
+	}
+	if main := byClass(root, "app-main"); len(main) == 1 && nodeText(main[0]) == "" {
+		return page, errors.New("Aliyun app rendered without list content")
 	}
 	markers := pagination.FindAllStringSubmatch(nodeText(root), -1)
 	if len(markers) == 0 {
@@ -93,7 +104,7 @@ func parseAliyunPage(body []byte, expectedPage int, highRisk bool) (AliyunPage, 
 		return page, errors.New("invalid Aliyun table body")
 	}
 	seen := map[string]bool{}
-	base, _ := url.Parse("https://avd.aliyun.com")
+	base, _ := url.Parse(aliyunOrigin)
 	for _, row := range descendants(bodies[0], "tr") {
 		cells := descendants(row, "td")
 		if count == 0 && len(cells) == 1 && strings.Contains(nodeText(cells[0]), "暂无") {
@@ -106,12 +117,7 @@ func parseAliyunPage(body []byte, expectedPage int, highRisk bool) (AliyunPage, 
 		if len(links) != 1 {
 			return page, errors.New("Aliyun identity link missing")
 		}
-		raw := ""
-		for _, a := range links[0].Attr {
-			if a.Key == "href" {
-				raw = a.Val
-			}
-		}
+		raw := attr(links[0], "href")
 		u, err := url.Parse(raw)
 		if err != nil || raw == "" {
 			return page, errors.New("invalid Aliyun detail link")
@@ -141,23 +147,36 @@ func parseAliyunPage(body []byte, expectedPage int, highRisk bool) (AliyunPage, 
 			return page, errors.New("Aliyun title missing")
 		}
 		v := &model.Vulnerability{AVDID: id, CVEID: cve, Type: boundedText(nodeText(cells[columns["漏洞类型"]]), 120)}
-		disclosed := nodeText(cells[columns["披露时间"]])
-		if date, err := time.Parse("2006-01-02", disclosed); err == nil && date.Format("2006-01-02") == disclosed {
-			v.DisclosureDate = disclosed
-		} else {
-			page.Undated++
-		}
 		if highRisk {
 			v.Status = boundedText(nodeText(cells[columns[extra]]), 120)
 		} else if score, err := strconv.ParseFloat(nodeText(cells[columns[extra]]), 64); err == nil && !math.IsNaN(score) && !math.IsInf(score, 0) && score >= 0 && score <= 10 {
 			v.CVSS = &score
 		}
-		page.Notices = append(page.Notices, model.Notice{ID: id, Title: title, Link: "https://avd.aliyun.com/detail?id=" + url.QueryEscape(id), Vulnerability: v})
+		n := model.Notice{ID: id, Title: title, Link: aliyunOrigin + "/detail?id=" + url.QueryEscape(id), Vulnerability: v}
+		page.addNotice(n, nodeText(cells[columns["披露时间"]]))
 	}
 	if (count > 0 && len(page.Notices) == 0) || (count == 0 && len(page.Notices) > 0) || int64(len(page.Notices)) > count {
 		return page, errors.New("Aliyun table and record count disagree")
 	}
 	return page, nil
+}
+
+func (page *AliyunPage) addNotice(n model.Notice, disclosed string) {
+	if date, err := time.Parse("2006-01-02", disclosed); err == nil && date.Format("2006-01-02") == disclosed {
+		n.Vulnerability.DisclosureDate = disclosed
+	} else {
+		page.Undated++
+	}
+	page.Notices = append(page.Notices, n)
+}
+
+func attr(n *html.Node, name string) string {
+	for _, a := range n.Attr {
+		if a.Key == name {
+			return a.Val
+		}
+	}
+	return ""
 }
 
 func descendants(n *html.Node, tag string) []*html.Node {

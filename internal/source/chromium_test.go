@@ -24,9 +24,12 @@ func TestBrowserIsolationAndCleanup(t *testing.T) {
 	t.Setenv("OTHER_SECRET", "test-other-secret")
 	binary := script(t, `test -z "$FEISHU_WEBHOOK_URL" && test -z "$OTHER_SECRET" || exit 1
 for arg in "$@"; do
- case "$arg" in --user-data-dir=*) profile="${arg#*=}";; esac
+ case "$arg" in
+  --user-data-dir=*) profile="${arg#*=}";;
+  --virtual-time-budget=[1-9]*) budget=yes;;
+ esac
 done
-test -d "$profile" || exit 2
+test -d "$profile" && test "$budget" = yes || exit 2
 printf '%s' "$profile"
 `)
 	browser := &Chromium{Binary: binary, Timeout: time.Second}
