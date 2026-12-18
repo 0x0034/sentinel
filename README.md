@@ -111,7 +111,7 @@ make image
 
 Makefile 固定 `GOTOOLCHAIN=go1.27.2`。Docker 构建使用 `registry.cn-hangzhou.aliyuncs.com/0x0034/golang:1.27` 并固定 digest；该标签当前内置 Go 1.27.3，因此构建阶段显式下载、使用和校验 Go 1.27.2 工具链。纯 Go SQLite 驱动支持 `CGO_ENABLED=0` 的 amd64 构建。`make image` 构建并加载镜像；`make push` 只推送 `VERSION` 对应标签（默认 `0.2.0-rc.4`），候选版本不更新 `latest`。
 
-运行基础镜像使用 `registry.cn-hangzhou.aliyuncs.com/0x0034/alpine:3.22` 并固定 digest。APK 软件源使用 `https://mirrors.aliyun.com/alpine/`，安装 Chromium 和 TLS 证书前完成替换。`APK_DOWNLOAD_BASE` 构建参数默认也是该源，可在构建机器上指向同源缓存转发以改善下载速度；不改变最终镜像的 APK 源或运行环境。Alpine 包签名验证始终启用。
+运行基础镜像使用 `registry.cn-hangzhou.aliyuncs.com/0x0034/alpine:3.22` 并固定 digest。APK 软件源使用 `https://mirrors.tencent.com/alpine/`，安装 Chromium 和 TLS 证书前完成替换。`APK_DOWNLOAD_BASE` 构建参数默认也是该源，可在构建机器上指向同源缓存转发以改善下载速度；不改变最终镜像的 APK 源或运行环境。Alpine 包签名验证始终启用。
 
 构建时 `GOPROXY` 默认使用 `https://goproxy.cn,direct`，保持 Go 默认校验机制。可用 `docker buildx build --build-arg GOPROXY=...` 按环境覆盖。
 
