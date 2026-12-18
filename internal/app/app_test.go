@@ -247,7 +247,7 @@ func TestVulnerabilityWindowBaselineAndDiscoveryDigest(t *testing.T) {
 			failSecond := true
 			client := source.NewClient(config.Browser{})
 			client.Browser = renderFunc(func(ctx context.Context, url string) ([]byte, error) {
-				if strings.HasSuffix(url, "?page=2") {
+				if strings.HasSuffix(url, "?page=2&size=30") {
 					if failSecond {
 						return nil, errors.New("page failed")
 					}

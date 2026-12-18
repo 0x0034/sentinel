@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -15,8 +14,8 @@ import (
 )
 
 func (c *Client) Detail(ctx context.Context, notice model.Notice) (*model.VulnerabilityDetails, error) {
-	u, err := url.Parse(notice.Link)
-	if err != nil || notice.Vulnerability == nil || u.Scheme != "https" || u.Host != "avd.aliyun.com" || u.User != nil || u.Path != "/detail" || u.Fragment != "" || len(u.Query()) != 1 || len(u.Query()["id"]) != 1 || u.Query().Get("id") != notice.ID || !avdID.MatchString(notice.ID) {
+	if notice.Vulnerability == nil || !avdID.MatchString(notice.ID) || notice.Vulnerability.AVDID != notice.ID ||
+		(notice.Link != aliyunOrigin+"/detail?id="+notice.ID && notice.Link != aliyunOrigin+"/vuln/"+notice.ID) {
 		return nil, errors.New("invalid Aliyun detail destination")
 	}
 	body, err := c.Browser.Render(ctx, notice.Link)
@@ -34,24 +33,15 @@ func ParseDetail(body []byte, notice model.Notice) (*model.VulnerabilityDetails,
 	if err != nil {
 		return nil, errors.New("invalid Aliyun detail HTML")
 	}
-	titles := byClass(root, "header__title__text")
-	crumbs := byClass(root, "breadcrumbs__list")
-	if len(titles) != 1 || len(crumbs) != 1 || boundedText(nodeText(titles[0]), 200) != notice.Title {
+	if heroes := byClass(root, "detail-hero"); len(heroes) != 0 {
+		if len(heroes) != 1 || !catalogueDetailIdentity(heroes[0], notice) {
+			return nil, errors.New("Aliyun catalogue detail identity missing or mismatched")
+		}
+		return parseCatalogueDetail(root)
+	}
+	titles, crumbs := byClass(root, "header__title__text"), byClass(root, "breadcrumbs__list")
+	if !matchesDetail(titles, crumbs, notice) {
 		return nil, errors.New("Aliyun detail identity missing or mismatched")
-	}
-	identityOK := false
-	for _, token := range strings.Fields(nodeText(crumbs[0])) {
-		if token == notice.ID {
-			identityOK = true
-		}
-		for _, cve := range strings.Split(notice.Vulnerability.CVEID, ", ") {
-			if cveID.MatchString(cve) && token == cve {
-				identityOK = true
-			}
-		}
-	}
-	if !identityOK {
-		return nil, errors.New("Aliyun detail breadcrumb identity mismatched")
 	}
 	description, err := detailSection(root, "漏洞描述", true)
 	if err != nil {
@@ -66,13 +56,9 @@ func ParseDetail(body []byte, notice model.Notice) (*model.VulnerabilityDetails,
 		return nil, err
 	}
 	d := &model.VulnerabilityDetails{Description: boundedText(detailText(description), 8000), Solution: boundedText(detailText(solution), 8000)}
-	if affected != nil {
-		d.AffectedSoftware, err = affectedTable(affected)
-		if err != nil {
-			return nil, err
-		}
-	} else if match := affectedMarker.FindStringIndex(d.Description); match != nil {
-		d.AffectedSoftware = "描述中的影响范围：\n" + boundedText(strings.TrimSpace(d.Description[match[0]:]), 4000)
+	d.AffectedSoftware, err = affectedSoftware(affected, d.Description, false)
+	if err != nil {
+		return nil, err
 	}
 	for _, header := range byClass(root, "cvss-breakdown__header") {
 		heading, scores := byClass(header, "cvss-breakdown__heading"), byClass(header, "cvss-breakdown__score")
@@ -82,14 +68,38 @@ func ParseDetail(body []byte, notice model.Notice) (*model.VulnerabilityDetails,
 		if len(scores) != 1 {
 			return nil, errors.New("ambiguous Aliyun score")
 		}
-		if score, err := strconv.ParseFloat(nodeText(scores[0]), 64); err == nil && !math.IsNaN(score) && !math.IsInf(score, 0) && score >= 0 && score <= 10 {
+		if score := aliyunScore(scores[0]); score != nil {
 			if d.AliyunScore != nil {
 				return nil, errors.New("duplicate Aliyun score")
 			}
-			d.AliyunScore = &score
+			d.AliyunScore = score
 		}
 	}
 	return d, nil
+}
+
+func matchesDetail(titles, crumbs []*html.Node, notice model.Notice) bool {
+	if len(titles) != 1 || len(crumbs) != 1 || boundedText(nodeText(titles[0]), 200) != notice.Title {
+		return false
+	}
+	for _, token := range strings.Fields(nodeText(crumbs[0])) {
+		if token == notice.ID {
+			return true
+		}
+		for _, cve := range strings.Split(notice.Vulnerability.CVEID, ", ") {
+			if cveID.MatchString(cve) && token == cve {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func aliyunScore(n *html.Node) *float64 {
+	if score, err := strconv.ParseFloat(nodeText(n), 64); err == nil && score >= 0 && score <= 10 {
+		return &score
+	}
+	return nil
 }
 
 var affectedMarker = regexp.MustCompile(`(?:受影响版本|影响版本|受影响软件|影响范围)\s*[：:]`)
@@ -182,13 +192,23 @@ func detailText(root *html.Node) string {
 	return strings.Join(lines, "\n")
 }
 
-func affectedTable(section *html.Node) (string, error) {
+func affectedSoftware(section *html.Node, description string, catalogue bool) (string, error) {
+	if section == nil {
+		if match := affectedMarker.FindStringIndex(description); match != nil {
+			return "描述中的影响范围：\n" + boundedText(strings.TrimSpace(description[match[0]:]), 4000), nil
+		}
+		return "", nil
+	}
 	tables := descendants(section, "table")
 	if len(tables) != 1 {
 		return "", errors.New("affected software table missing or ambiguous")
 	}
+	header := "# 类型 厂商 产品 版本 影响面"
+	if catalogue {
+		header = "分类 厂商 产品 / 组件 影响版本"
+	}
 	heads := descendants(tables[0], "thead")
-	if len(heads) != 1 || nodeText(heads[0]) != "# 类型 厂商 产品 版本 影响面" {
+	if len(heads) != 1 || nodeText(heads[0]) != header {
 		return "", errors.New("affected software columns changed")
 	}
 	bodies := descendants(tables[0], "tbody")
@@ -198,29 +218,28 @@ func affectedTable(section *html.Node) (string, error) {
 	var lines []string
 	for _, row := range descendants(bodies[0], "tr") {
 		cells := descendants(row, "td")
-		if len(cells) == 0 {
+		if len(cells) == 0 && !catalogue {
 			continue
 		}
 		if len(cells) == 1 {
+			if catalogue && (attr(cells[0], "colspan") != "4" || len(byClass(row, "affected-group-row")) != 1) {
+				return "", errors.New("affected product group changed")
+			}
 			text := detailText(cells[0])
 			if text != "" {
 				lines = append(lines, text)
 			}
 			continue
 		}
-		labels := []string{"类型", "厂商", "产品", "版本", "影响范围起点", "影响范围终点"}
-		if len(cells) == 5 {
-			merged := false
-			for _, a := range cells[4].Attr {
-				if a.Key == "colspan" && a.Val == "2" {
-					merged = true
-				}
-			}
-			if !merged {
-				return "", errors.New("affected software range columns missing")
-			}
+		var labels []string
+		switch {
+		case catalogue && len(cells) == 4:
+			labels = []string{"分类", "厂商", "产品 / 组件", "影响版本"}
+		case !catalogue && len(cells) == 5 && attr(cells[4], "colspan") == "2":
 			labels = []string{"类型", "厂商", "产品", "版本", "影响范围"}
-		} else if len(cells) != 6 {
+		case !catalogue && len(cells) == 6:
+			labels = []string{"类型", "厂商", "产品", "版本", "影响范围起点", "影响范围终点"}
+		default:
 			return "", errors.New("affected software row changed")
 		}
 		var fields []string

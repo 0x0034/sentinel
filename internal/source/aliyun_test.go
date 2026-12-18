@@ -101,7 +101,7 @@ func TestCompleteWindowOrNoResult(t *testing.T) {
 						if calls == 1 {
 							return []byte(first), nil
 						}
-						if !strings.HasSuffix(url, "?page=2") {
+						if !strings.HasSuffix(url, "?page=2&size=30") {
 							t.Fatal("wrong page URL")
 						}
 						switch mode {

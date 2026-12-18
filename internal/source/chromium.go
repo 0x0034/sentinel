@@ -57,7 +57,15 @@ func (c *Chromium) Render(ctx context.Context, url string) ([]byte, error) {
 	if navigation < time.Millisecond {
 		navigation = time.Millisecond
 	}
-	args := []string{"--headless", "--dump-dom", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-dev-shm-usage", "--user-data-dir=" + profile, "--disk-cache-dir=" + filepath.Join(profile, "cache"), fmt.Sprintf("--timeout=%d", navigation.Milliseconds())}
+	// The AVD app fetches its list and details after the load event. Advance
+	// its timers before dumping the DOM, keeping the wall-clock deadline above.
+	args := []string{
+		"--headless", "--dump-dom", "--virtual-time-budget=10000",
+		"--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+		"--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-dev-shm-usage",
+		"--user-data-dir=" + profile, "--disk-cache-dir=" + filepath.Join(profile, "cache"),
+		fmt.Sprintf("--timeout=%d", navigation.Milliseconds()),
+	}
 	if c.NoSandbox {
 		args = append(args, "--no-sandbox")
 	}
