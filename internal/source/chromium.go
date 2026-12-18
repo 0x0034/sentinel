@@ -53,10 +53,9 @@ func (c *Chromium) Render(ctx context.Context, url string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	navigation := timeout - 5*time.Second
-	if navigation < time.Millisecond {
-		navigation = time.Millisecond
-	}
+	deadline, _ := ctx.Deadline()
+	remaining := time.Until(deadline)
+	navigation := max(time.Millisecond, remaining-min(5*time.Second, remaining/5))
 	// The AVD app fetches its list and details after the load event. Advance
 	// its timers before dumping the DOM, keeping the wall-clock deadline above.
 	args := []string{
