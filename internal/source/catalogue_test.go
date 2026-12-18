@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x0034/sentinel/internal/config"
 )
@@ -79,6 +80,63 @@ func TestCatalogueWindow(t *testing.T) {
 	result, err = client.Fetch(context.Background(), sub)
 	if err == nil || !strings.Contains(err.Error(), "page 2") || len(result.Notices) != 0 {
 		t.Fatalf("empty app shell exposed partial results: %d %v", len(result.Notices), err)
+	}
+}
+
+func TestCatalogueRetryOnlyEmptyApp(t *testing.T) {
+	const headOnly = `<html><head><title>AVD 阿里云漏洞库</title><script src="/assets/app.js"></script></head></html>`
+	valid := strings.NewReplacer("1,022", "2", "第 35 / 35 页", "第 1 / 1 页", ">35</button>", ">1</button>").Replace(catalogueSample(t))
+	for _, tc := range []struct {
+		name, first, second string
+		calls               int
+		ok                  bool
+	}{
+		{"head only", headOnly, valid, 2, true},
+		{"empty app main", `<main class="app-main"> </main>`, valid, 2, true},
+		{"still empty", headOnly, headOnly, 2, false},
+		{"wrong retry page", headOnly, catalogueSample(t), 2, false},
+		{"challenge", `<title>AVD 阿里云漏洞库</title><body>安全验证</body>`, valid, 1, false},
+		{"challenge script", `<title>AVD 阿里云漏洞库</title><body><script>location.href='/captcha'</script></body>`, valid, 1, false},
+		{"unknown page", `<html><script>location.href='/captcha'</script></html>`, valid, 1, false},
+		{"wrong page", catalogueSample(t), valid, 1, false},
+		{"truncated", strings.Replace(valid, "共 2 条", "共 3 条", 1), valid, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(config.Browser{PageTimeout: 45 * time.Second})
+			calls := 0
+			client.Browser = rendererFunc(func(ctx context.Context, url string) ([]byte, error) {
+				calls++
+				if calls > tc.calls || url != config.AliyunHighRiskURL+"?page=1&size=30" {
+					t.Fatalf("unexpected request %d to %s", calls, url)
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 46*time.Second || time.Until(deadline) < 0 {
+					t.Fatal("missing overall page deadline")
+				}
+				if calls == 1 {
+					return []byte(tc.first), nil
+				}
+				return []byte(tc.second), nil
+			})
+			result, err := client.Fetch(context.Background(), config.Subscription{Type: config.AliyunHighRisk})
+			if calls != tc.calls || (err == nil) != tc.ok || (tc.ok && len(result.Notices) != 2) || (!tc.ok && len(result.Notices) != 0) {
+				t.Fatalf("calls=%d notices=%d error=%v", calls, len(result.Notices), err)
+			}
+		})
+	}
+}
+
+func TestCatalogueCancellationStopsRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	client := &Client{Browser: rendererFunc(func(context.Context, string) ([]byte, error) {
+		calls++
+		cancel()
+		return []byte(`<main class="app-main"></main>`), nil
+	})}
+	if _, err := client.Fetch(ctx, config.Subscription{Type: config.AliyunCVE}); err == nil || calls != 1 {
+		t.Fatalf("canceled request was retried or accepted: calls=%d error=%v", calls, err)
 	}
 }
 

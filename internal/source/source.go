@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/0x0034/sentinel/internal/config"
 	"github.com/0x0034/sentinel/internal/feed"
@@ -15,12 +16,38 @@ type Renderer interface {
 }
 
 type Client struct {
-	RSS     *feed.Client
-	Browser Renderer
+	RSS         *feed.Client
+	Browser     Renderer
+	pageTimeout time.Duration
 }
 
 func NewClient(browser config.Browser) *Client {
-	return &Client{RSS: feed.NewClient(), Browser: &Chromium{Binary: browser.Executable, NoSandbox: browser.NoSandbox, Timeout: browser.PageTimeout}}
+	return &Client{
+		RSS:         feed.NewClient(),
+		Browser:     &Chromium{Binary: browser.Executable, NoSandbox: browser.NoSandbox, Timeout: browser.PageTimeout},
+		pageTimeout: browser.PageTimeout,
+	}
+}
+
+func (c *Client) fetchAliyunPage(ctx context.Context, url string, number int, highRisk bool) (AliyunPage, error) {
+	timeout := c.pageTimeout
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	render := func(ctx context.Context) (AliyunPage, error) {
+		body, err := c.Browser.Render(ctx, url)
+		if err != nil {
+			return AliyunPage{}, err
+		}
+		return parseAliyunPage(body, number, highRisk)
+	}
+	page, err := render(ctx)
+	if errors.Is(err, errEmptyAliyunApp) && ctx.Err() == nil {
+		return render(ctx)
+	}
+	return page, err
 }
 
 func (c *Client) Fetch(ctx context.Context, sub config.Subscription) (model.FetchResult, error) {
@@ -30,9 +57,10 @@ func (c *Client) Fetch(ctx context.Context, sub config.Subscription) (model.Fetc
 	if !config.IsVulnerabilitySource(sub.Type) {
 		return model.FetchResult{}, errors.New("unsupported source type")
 	}
-	listURL, parse := config.AliyunCVEURL, ParseCVEPage
-	if sub.Type == config.AliyunHighRisk {
-		listURL, parse = config.AliyunHighRiskURL, ParseHighRiskPage
+	highRisk := sub.Type == config.AliyunHighRisk
+	listURL := config.AliyunCVEURL
+	if highRisk {
+		listURL = config.AliyunHighRiskURL
 	}
 	if sub.URL != "" && sub.URL != listURL {
 		return model.FetchResult{}, errors.New("Aliyun source URL must match its list type")
@@ -47,11 +75,8 @@ func (c *Client) Fetch(ctx context.Context, sub config.Subscription) (model.Fetc
 	var result model.FetchResult
 	seen := map[string]model.Notice{}
 	for number := 1; number <= pages; number++ {
-		body, err := c.Browser.Render(ctx, fmt.Sprintf("%s?page=%d&size=%d", listURL, number, cataloguePageSize))
-		if err != nil {
-			return model.FetchResult{}, fmt.Errorf("Aliyun page %d: %w", number, err)
-		}
-		page, err := parse(body, number)
+		url := fmt.Sprintf("%s?page=%d&size=%d", listURL, number, cataloguePageSize)
+		page, err := c.fetchAliyunPage(ctx, url, number, highRisk)
 		if err != nil {
 			return model.FetchResult{}, fmt.Errorf("Aliyun page %d: %w", number, err)
 		}

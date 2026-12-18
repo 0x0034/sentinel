@@ -21,6 +21,8 @@ type AliyunPage struct {
 
 const aliyunOrigin = "https://avd.aliyun.com"
 
+var errEmptyAliyunApp = errors.New("Aliyun app rendered without list content")
+
 var pagination = regexp.MustCompile(`第\s*(\d+)\s*页\s*/\s*(\d+)\s*页\s*[•·]?\s*总计\s*(\d+)\s*条记录`)
 var avdID = regexp.MustCompile(`^AVD-[A-Za-z0-9-]{1,100}$`)
 var cveID = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
@@ -48,8 +50,15 @@ func parseAliyunPage(body []byte, expectedPage int, highRisk bool) (AliyunPage, 
 		}
 		return parseCatalogue(lists[0], expectedPage, highRisk)
 	}
-	if main := byClass(root, "app-main"); len(main) == 1 && nodeText(main[0]) == "" {
-		return page, errors.New("Aliyun app rendered without list content")
+	if main := byClass(root, "app-main"); len(main) == 1 && emptyContainer(main[0]) {
+		return page, errEmptyAliyunApp
+	}
+	// Chromium can time out while still loading the scripts in the AVD head.
+	// An arbitrary page with missing pagination is not a retryable response.
+	if titles := descendants(root, "title"); len(titles) == 1 && nodeText(titles[0]) == "AVD 阿里云漏洞库" {
+		if bodies := descendants(root, "body"); len(bodies) == 1 && emptyContainer(bodies[0]) {
+			return page, errEmptyAliyunApp
+		}
 	}
 	markers := pagination.FindAllStringSubmatch(nodeText(root), -1)
 	if len(markers) == 0 {
@@ -168,6 +177,15 @@ func (page *AliyunPage) addNotice(n model.Notice, disclosed string) {
 		page.Undated++
 	}
 	page.Notices = append(page.Notices, n)
+}
+
+func emptyContainer(n *html.Node) bool {
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != html.TextNode || strings.TrimSpace(child.Data) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func attr(n *html.Node, name string) string {
