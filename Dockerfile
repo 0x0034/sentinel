@@ -13,8 +13,8 @@ ARG VERSION=0.2.0-rc.4
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/sentinel ./cmd/sentinel
 
 FROM registry.cn-hangzhou.aliyuncs.com/0x0034/alpine:3.22@sha256:dc92f017beea8e7f43263073d717f7bc011228c95d5312e440deb4d035bb4eec AS runtime
-ARG APK_DOWNLOAD_BASE=https://mirrors.aliyun.com/alpine
-RUN sed -i 's|https://dl-cdn.alpinelinux.org/alpine|https://mirrors.aliyun.com/alpine|g' /etc/apk/repositories \
+ARG APK_DOWNLOAD_BASE=https://mirrors.tencent.com/alpine
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|$APK_DOWNLOAD_BASE|g" /etc/apk/repositories \
     && apk --no-cache --repositories-file /dev/null \
         --repository "$APK_DOWNLOAD_BASE/v3.22/main" \
         --repository "$APK_DOWNLOAD_BASE/v3.22/community" add ca-certificates chromium \
