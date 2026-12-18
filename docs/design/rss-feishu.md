@@ -98,7 +98,7 @@ docs/                 设计、领域决策与操作文档
 - 首次标签：`0.1.0` 与 `latest`；发布前已检查，这两个标签均不存在。
 - 多阶段构建，目标平台为 `linux/amd64`，使用精简运行镜像、非 root 用户、TLS 根证书与时区数据。
 - 构建基础镜像采用用户指定的 `registry.cn-hangzhou.aliyuncs.com/0x0034/golang:1.27`。该镜像内置 Go 1.27.3，构建阶段通过 `GOTOOLCHAIN=go1.27.2` 固定工具链并校验版本，以同时满足用户对基础镜像和编译版本的要求。
-- 运行基础镜像采用 `registry.cn-hangzhou.aliyuncs.com/0x0034/alpine:3.22`，其 APK 源使用 `https://mirrors.aliyun.com/alpine/`。
+- 运行基础镜像采用 `registry.cn-hangzhou.aliyuncs.com/0x0034/alpine:3.22`，其 APK 源使用 `https://mirrors.tencent.com/alpine/`。
 - 提供 Dockerfile、Compose 示例和操作 README，配置只读挂载，SQLite 数据目录持久化。
 - 推送后验证远程 manifest 的目标架构，并记录镜像 digest。
 
